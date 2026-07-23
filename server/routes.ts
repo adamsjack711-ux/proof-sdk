@@ -120,6 +120,17 @@ const opsRateLimiter = createRateLimiter({
   keyFn: (req) => `${getClientIp(req)}:${getSlugParam(req) || 'unknown'}`,
 });
 
+// Document creation was previously unthrottled, so an unauthenticated client
+// could loop POST /documents with large bodies and grow the SQLite store
+// without bound (disk-exhaustion DoS). Cap creates per source IP.
+const CREATE_RATE_LIMIT_WINDOW_MS = parsePositiveIntEnv('PROOF_CREATE_RATE_LIMIT_WINDOW_MS', 60_000);
+const CREATE_RATE_LIMIT_MAX_REQUESTS = parsePositiveIntEnv('PROOF_CREATE_RATE_LIMIT_MAX', 30);
+const createDocumentRateLimiter = createRateLimiter({
+  windowMs: CREATE_RATE_LIMIT_WINDOW_MS,
+  maxRequests: CREATE_RATE_LIMIT_MAX_REQUESTS,
+  keyFn: (req) => `create:${getClientIp(req)}`,
+});
+
 export const shareMarkdownBodyParser = text({
   type: ['text/plain', 'text/markdown'],
   limit: '10mb',
@@ -784,7 +795,7 @@ function deriveShareCapabilities(role: ShareRole, shareState: string): {
 }
 
 // Create a shared document
-apiRoutes.post('/documents', (req: Request, res: Response) => {
+apiRoutes.post('/documents', createDocumentRateLimiter, (req: Request, res: Response) => {
   const legacyCreateMode = resolveLegacyCreateMode(getPublicBaseUrl(req));
   if (legacyCreateMode === 'disabled') {
     recordLegacyCreateRouteTelemetry(req, legacyCreateMode, 'blocked_disabled');
