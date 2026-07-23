@@ -107,6 +107,15 @@ function formatExternalAgentName(agentId: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// External-agent presence fields (agentId → skill/displayName, summary →
+// thinking) are attacker-controlled and land in innerHTML below, so they must
+// be escaped to prevent DOM XSS in the presence panel.
+function escapeHtml(text: string): string {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
 function createAgentCard(session: AgentSession, isFollowing: boolean): HTMLElement {
   const config = STATUS_CONFIG[session.status];
   const isExternal = session.id.startsWith('external-');
@@ -128,10 +137,10 @@ function createAgentCard(session: AgentSession, isFollowing: boolean): HTMLEleme
     <div class="agent-card-header">
       <span class="agent-identity-slot"></span>
       <span class="agent-status-icon">${config.icon}</span>
-      <span class="agent-skill-name">${displayName}</span>
+      <span class="agent-skill-name">${escapeHtml(displayName)}</span>
       ${isFollowing ? '<span class="agent-following-badge">Following</span>' : ''}
     </div>
-    <div class="agent-card-thinking">${thinking}</div>
+    <div class="agent-card-thinking">${escapeHtml(thinking)}</div>
     <div class="agent-card-footer">
       ${session.documentPosition !== null ? `<span class="agent-position">Pg ${Math.ceil(session.documentPosition / 2000)}</span>` : ''}
       ${!isExternal ? `<span class="agent-tokens">${formatTokens(session.tokensUsed)} tok</span>
