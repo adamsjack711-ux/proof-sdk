@@ -42,7 +42,7 @@ import {
   updateDocumentTitle,
   updateMarks,
 } from './db.js';
-import { isShareRole, type ShareRole } from './share-types.js';
+import { isShareRole, resolvePublicDefaultRole, type ShareRole } from './share-types.js';
 import { broadcastToRoom, closeRoom, getActiveCollabClientBreakdown, getRoomSize } from './ws.js';
 import { runLegacyMarkRangeBackfillOnce } from './marks-range-backfill.js';
 import { createRateLimiter } from './rate-limiter.js';
@@ -706,8 +706,10 @@ function getPresentedBearerToken(req: Request): string | null {
 function getAccessRole(req: Request, slug: string): ShareRole | null {
   const secret = getPresentedSecret(req);
   if (secret) return resolveDocumentAccessRole(slug, secret);
-  // Product decision: tokenless shared docs default to editable access (slug is the secret).
-  return 'editor';
+  // Tokenless requests fail closed, matching agent-routes.ts. Deployments that
+  // want the legacy "slug is the secret" model must opt in explicitly via
+  // PROOF_PUBLIC_DEFAULT_ROLE.
+  return resolvePublicDefaultRole();
 }
 
 function canOwnerMutate(req: Request, doc: { owner_secret: string | null; owner_secret_hash: string | null; owner_id: string | null }): boolean {
@@ -770,8 +772,17 @@ async function resolveOpenContextAccess(
     return null;
   }
 
-  // Tokenless links default to read-only access.
-  return { role: 'editor', tokenId: null, ownerAuthorized: false };
+  // Tokenless links fail closed unless a deployment opts into the legacy
+  // "slug is the secret" model via PROOF_PUBLIC_DEFAULT_ROLE.
+  const publicRole = resolvePublicDefaultRole();
+  if (!publicRole) {
+    res.status(401).json({
+      error: 'Share token required',
+      code: 'UNAUTHORIZED',
+    });
+    return null;
+  }
+  return { role: publicRole, tokenId: null, ownerAuthorized: false };
 }
 
 function deriveShareCapabilities(role: ShareRole, shareState: string): {

@@ -4,6 +4,7 @@ import {
   CANONICAL_CREATE_API_PATH,
   CREATE_NO_HEADERS_HINT,
 } from './agent-guidance.js';
+import { resolvePublicDefaultRole } from './share-types.js';
 
 const REQUIRED_HEADER_VERSION = 'x-proof-client-version';
 const REQUIRED_HEADER_BUILD = 'x-proof-client-build';
@@ -174,7 +175,7 @@ export function capabilitiesPayload(): Record<string, unknown> {
       collabV2Only: true,
       serverNativeBridgeDefault: false,
       canonicalOpsEndpoint: true,
-      publicDefaultEditorRole: true,
+      publicDefaultEditorRole: resolvePublicDefaultRole() === 'editor',
     },
   };
 }
