@@ -8202,6 +8202,18 @@ class ProofEditorImpl implements ProofEditor {
   }
 
   /**
+   * Escape untrusted text before it is interpolated into innerHTML. `by` is
+   * attacker-influenced (it comes from a document's `data-by="ai:..."`
+   * provenance), so the toast/banner display name must be escaped to prevent
+   * stored XSS in a viewer's browser.
+   */
+  private escapeHtml(text: string): string {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  /**
    * Show a toast notification for highlights mode changes.
    */
   private showExternalChangeToast(by: string, markCount: number): void {
@@ -8215,7 +8227,7 @@ class ProofEditorImpl implements ProofEditor {
     toast.className = 'proof-external-change-toast';
     toast.innerHTML = `
       <div class="proof-toast-content">
-        <span class="proof-toast-message">${displayName} updated ${markCount} section${markCount !== 1 ? 's' : ''}</span>
+        <span class="proof-toast-message">${this.escapeHtml(displayName)} updated ${markCount} section${markCount !== 1 ? 's' : ''}</span>
         <div class="proof-toast-actions">
           <button class="proof-toast-btn proof-toast-review">Review</button>
           <button class="proof-toast-btn proof-toast-accept-all">Accept All</button>
@@ -8288,7 +8300,7 @@ class ProofEditorImpl implements ProofEditor {
 
     banner.innerHTML = `
       <div class="proof-refresh-banner-info">
-        <span class="proof-refresh-banner-title">${displayName} rewrote this document</span>
+        <span class="proof-refresh-banner-title">${this.escapeHtml(displayName)} rewrote this document</span>
         ${summary ? `<span class="proof-refresh-banner-summary">${summary}</span>` : ''}
       </div>
       <div class="proof-refresh-banner-actions">

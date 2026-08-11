@@ -36,6 +36,16 @@ function parseAllowedCorsOrigins(): Set<string> {
   return new Set(configured.length > 0 ? configured : DEFAULT_ALLOWED_CORS_ORIGINS);
 }
 
+// Global safety net: a single unhandled promise rejection or uncaught exception
+// in an async route would otherwise terminate the whole process (Node >=15),
+// taking every document offline. Log and keep serving instead of crashing.
+process.on('unhandledRejection', (reason) => {
+  console.error('[proof-sdk] unhandledRejection (non-fatal):', reason);
+});
+process.on('uncaughtException', (error) => {
+  console.error('[proof-sdk] uncaughtException (non-fatal):', error);
+});
+
 async function main(): Promise<void> {
   const app = express();
   const server = createServer(app);
@@ -127,6 +137,18 @@ async function main(): Promise<void> {
   app.use('/documents', createBridgeMountRouter(enforceBridgeClientCompatibility));
   app.use('/documents', agentRoutes);
   app.use(shareWebRoutes);
+
+  // Terminal error handler: turn a thrown / next(err) route error into a 500
+  // instead of a hung socket. Must be registered after all routes. (Async
+  // rejections that never reach next() are caught by the process handlers above.)
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    console.error('[proof-sdk] unhandled route error:', err);
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    res.status(500).json({ error: 'internal_error', code: 'INTERNAL_ERROR' });
+  });
 
   setupWebSocket(wss);
   await startCollabRuntimeEmbedded(PORT);
