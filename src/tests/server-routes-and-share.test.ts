@@ -16,6 +16,11 @@ import path from 'node:path';
 import express from 'express';
 import * as Y from 'yjs';
 import { buildSharePreviewModel, resolveOgTextLayout } from '../../server/share-preview';
+import {
+  PUBLIC_DEFAULT_ROLE_ENV,
+  resolvePublicDefaultRole,
+  type ShareRole,
+} from '../../server/share-types';
 
 const SHARE_BASE = process.env.SHARE_BASE_URL ?? 'http://localhost:4000';
 const CLIENT_HEADERS = {
@@ -351,6 +356,37 @@ async function withMockOAuth(run: (oauthBaseUrl: string) => Promise<void>): Prom
     await run(base);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+async function runPublicDefaultRoleTests(): Promise<void> {
+  const original = process.env[PUBLIC_DEFAULT_ROLE_ENV];
+  const withEnv = (value: string | undefined): ShareRole | null => {
+    if (value === undefined) delete process.env[PUBLIC_DEFAULT_ROLE_ENV];
+    else process.env[PUBLIC_DEFAULT_ROLE_ENV] = value;
+    return resolvePublicDefaultRole();
+  };
+
+  try {
+    await test('D0: tokenless access fails closed when unset', async () => {
+      assertEqual(withEnv(undefined), null, 'unset should deny tokenless access');
+      assertEqual(withEnv(''), null, 'empty should deny tokenless access');
+      assertEqual(withEnv('none'), null, '"none" should deny tokenless access');
+    });
+
+    await test('D0: legacy public roles require an explicit opt-in', async () => {
+      assertEqual(withEnv('editor'), 'editor', 'editor opt-in should be honored');
+      assertEqual(withEnv('viewer'), 'viewer', 'viewer opt-in should be honored');
+      assertEqual(withEnv('  Commenter  '), 'commenter', 'value should be trimmed and lowercased');
+    });
+
+    await test('D0: owner_bot and junk values never grant public access', async () => {
+      assertEqual(withEnv('owner_bot'), null, 'owner_bot must never be a public default');
+      assertEqual(withEnv('superuser'), null, 'unknown roles should deny tokenless access');
+    });
+  } finally {
+    if (original === undefined) delete process.env[PUBLIC_DEFAULT_ROLE_ENV];
+    else process.env[PUBLIC_DEFAULT_ROLE_ENV] = original;
   }
 }
 
@@ -1347,21 +1383,46 @@ async function runRoutePayloadValidationTests(): Promise<void> {
     });
 
     await test('D2: open-context does not reject bare links when bearer token is an OAuth-style session token', async () => {
-      const response = await get(baseUrl, `/api/documents/${slug}/open-context`, {
-        Authorization: 'Bearer epsess_mock_session_token',
-      });
-      assert(response.status === 200, `Expected status 200, got ${response.status}`);
-      const payload = await response.json();
-      assert(payload?.doc?.slug === slug, 'Expected open-context payload for requested slug');
+      // An OAuth-style bearer is not a share secret, so it must be treated as
+      // "no share credential presented" rather than "invalid share token".
+      // Exercised under the public-role opt-in, since bare links otherwise
+      // fail closed.
+      const previous = process.env[PUBLIC_DEFAULT_ROLE_ENV];
+      process.env[PUBLIC_DEFAULT_ROLE_ENV] = 'editor';
+      try {
+        const response = await get(baseUrl, `/api/documents/${slug}/open-context`, {
+          Authorization: 'Bearer epsess_mock_session_token',
+        });
+        assert(response.status === 200, `Expected status 200, got ${response.status}`);
+        const payload = await response.json();
+        assert(payload?.doc?.slug === slug, 'Expected open-context payload for requested slug');
+      } finally {
+        if (previous === undefined) delete process.env[PUBLIC_DEFAULT_ROLE_ENV];
+        else process.env[PUBLIC_DEFAULT_ROLE_ENV] = previous;
+      }
     });
 
-    await test('D2: tokenless open-context defaults to editor permissions', async () => {
+    await test('D2: tokenless open-context is denied by default', async () => {
       const response = await get(baseUrl, `/api/documents/${slug}/open-context`);
-      assert(response.status === 200, `Expected status 200, got ${response.status}`);
+      assertEqual(response.status, 401, `Expected status 401, got ${response.status}`);
       const payload = await response.json();
-      const capabilities = payload?.capabilities ?? {};
-      assert(capabilities.canEdit === true, 'Expected tokenless open-context to be editable');
-      assert(capabilities.canComment === true, 'Expected tokenless open-context to be commentable');
+      assertEqual(payload?.code, 'UNAUTHORIZED', 'Expected UNAUTHORIZED code for tokenless open-context');
+    });
+
+    await test('D2: tokenless open-context grants editor when explicitly opted in', async () => {
+      const previous = process.env[PUBLIC_DEFAULT_ROLE_ENV];
+      process.env[PUBLIC_DEFAULT_ROLE_ENV] = 'editor';
+      try {
+        const response = await get(baseUrl, `/api/documents/${slug}/open-context`);
+        assertEqual(response.status, 200, `Expected status 200, got ${response.status}`);
+        const payload = await response.json();
+        const capabilities = payload?.capabilities ?? {};
+        assert(capabilities.canEdit === true, 'Expected opted-in tokenless open-context to be editable');
+        assert(capabilities.canComment === true, 'Expected opted-in tokenless open-context to be commentable');
+      } finally {
+        if (previous === undefined) delete process.env[PUBLIC_DEFAULT_ROLE_ENV];
+        else process.env[PUBLIC_DEFAULT_ROLE_ENV] = previous;
+      }
     });
 
     await test('D2: open-context session includes pm-yjs sync protocol when collab is enabled', async () => {
@@ -1831,6 +1892,7 @@ async function runRoutePayloadValidationTests(): Promise<void> {
 
 async function run(): Promise<void> {
   console.log('\n=== Server + share lifecycle test suite ===');
+  await runPublicDefaultRoleTests();
   await runServerSourceTests();
   await runServerHookTests();
   await runRoutePayloadValidationTests();
